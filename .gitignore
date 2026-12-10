@@ -1,0 +1,5 @@
+build/
+*.o
+logs/*.log
+reports/*.txt
+reports/*.csv
