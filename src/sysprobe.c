@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/statvfs.h>
 #include <time.h>
 
 #define CPU_SAMPLE_MS 200L
@@ -146,13 +147,35 @@ static int probe_loadavg(void) {
     return 0;
 }
 
+static int probe_disk(const char *mount_path) {
+    struct statvfs st;
+    if (statvfs(mount_path, &st) != 0) {
+        fprintf(stderr, "sysprobe: statvfs(%s): %s\n", mount_path, strerror(errno));
+        return -1;
+    }
+    uint64_t block_size = (st.f_frsize > 0UL) ? (uint64_t)st.f_frsize : (uint64_t)st.f_bsize;
+    uint64_t total_bytes = (uint64_t)st.f_blocks * block_size;
+    uint64_t free_bytes  = (uint64_t)st.f_bfree  * block_size;
+    uint64_t avail_bytes = (uint64_t)st.f_bavail * block_size;
+    uint64_t used_bytes  = (total_bytes >= free_bytes) ? (total_bytes - free_bytes) : 0U;
+    double used_pct = (total_bytes > 0U)
+                          ? ((double)used_bytes / (double)total_bytes) * 100.0
+                          : 0.0;
+    const double gb_div = 1024.0 * 1024.0 * 1024.0;
+    printf("DISK_MOUNT=%s\n", mount_path);
+    printf("DISK_TOTAL_GB=%.2f\n", (double)total_bytes / gb_div);
+    printf("DISK_USED_GB=%.2f\n", (double)used_bytes / gb_div);
+    printf("DISK_AVAIL_GB=%.2f\n", (double)avail_bytes / gb_div);
+    printf("DISK_USAGE_PCT=%.2f\n", used_pct);
+    return 0;
+}
+
 int main(int argc, char *argv[]) {
     if (argc > 1 && (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0)) {
         printf("Usage: %s [MOUNT_POINT]\n", argv[0]);
         return EXIT_SUCCESS;
     }
     const char *mount_path = (argc > 1 && argv[1][0] != '\0') ? argv[1] : "/";
-    (void)mount_path;
     if (probe_cpu() != 0) {
         return EXIT_FAILURE;
     }
@@ -160,6 +183,9 @@ int main(int argc, char *argv[]) {
         return EXIT_FAILURE;
     }
     if (probe_loadavg() != 0) {
+        return EXIT_FAILURE;
+    }
+    if (probe_disk(mount_path) != 0) {
         return EXIT_FAILURE;
     }
     return EXIT_SUCCESS;
